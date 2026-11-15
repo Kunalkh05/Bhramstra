@@ -41,6 +41,39 @@ brahmastra --version
 brahmastra doctor
 ```
 
+### Usage Modes
+
+BRAHMASTRA AI supports both an interactive keyboard-driven Terminal UI (TUI) and direct CLI subcommands:
+
+#### 1. Interactive Terminal UI (TUI)
+Simply run `bra`, `brahma`, or `brahmastra` without any arguments in your terminal:
+
+```bash
+bra
+```
+
+- **Navigation:** Use `Up` / `Down` arrows or `j` / `k` keys to browse menu items.
+- **Selection:** Press `Enter` or type the number corresponding to any action.
+- **Search & Filter:** Type `/` followed by search terms to instantly filter menu options (e.g. `/vault`, `/route`).
+- **Return / Back:** Press `Esc` to return to the parent menu.
+- **Exit:** Press `Ctrl+C` or select `Exit` to cleanly return to your shell.
+
+#### 2. Direct CLI Subcommands (Scriptable & Non-Interactive)
+All commands can also be executed directly for terminal automation, scripting, and CI pipelines:
+
+```bash
+bra doctor                     # Run local environment diagnostics
+bra route "Refactor auth"      # Simulate model routing decision
+bra run "Generate test suite"  # Execute prompt via optimal model
+bra analyze .                  # Perform AST inspection & secret scan
+bra key list                   # View stored credentials in OS Vault
+bra models list                # Inspect cached model catalog
+bra usage                      # Review token consumption & costs
+bra patch preview src/app.py repl.py  # Review unified syntax diff
+bra test                       # Run sandboxed test execution
+bra eval list                  # View benchmark suites
+```
+
 ---
 
 ## Project Status

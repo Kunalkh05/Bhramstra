@@ -39,7 +39,7 @@ install_global_sanitizer()
 app = typer.Typer(
     name="brahmastra",
     help="BRAHMASTRA — Provider-independent AI orchestration platform & CLI coding assistant.",
-    no_args_is_help=True,
+    no_args_is_help=False,
     add_completion=False,
 )
 
@@ -68,8 +68,17 @@ def version_callback(value: bool):
         raise typer.Exit()
 
 
-@app.callback()
+def is_interactive_terminal() -> bool:
+    """Check if both stdin and stdout are interactive TTYs."""
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except Exception:
+        return False
+
+
+@app.callback(invoke_without_command=True)
 def main_callback(
+    ctx: typer.Context,
     version: Optional[bool] = typer.Option(
         None,
         "--version",
@@ -82,7 +91,14 @@ def main_callback(
     """
     BRAHMASTRA: Provider-independent AI orchestration and developer CLI assistant.
     """
-    pass
+    if ctx.invoked_subcommand is None:
+        if is_interactive_terminal():
+            from brahmastra.tui import run_tui
+            run_tui()
+            raise typer.Exit(code=0)
+        else:
+            typer.echo(ctx.get_help())
+            raise typer.Exit(code=0)
 
 
 @app.command(name="doctor")
