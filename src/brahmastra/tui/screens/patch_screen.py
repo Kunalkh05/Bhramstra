@@ -13,10 +13,13 @@ from brahmastra.application.use_cases.patch_use_cases import (
     evaluate_command_for_approval,
     propose_patch,
 )
-from brahmastra.domain.patch.models import CommandRiskLevel
+from brahmastra.tui.cards import (
+    prompt_patch_approval,
+    render_patch_review_card,
+    render_cmd_eval_card,
+)
 from brahmastra.tui.prompts import (
     prompt_choice,
-    prompt_confirm,
     prompt_text,
     UserCancelledOperation,
 )
@@ -82,12 +85,13 @@ def _preview_diff() -> None:
             new_content = f.read()
 
         patch = propose_patch(target_path=target_p, new_content=new_content)
-        console.print(
-            f"\n[bold cyan]File:[/bold cyan] {patch.target_path} | "
-            f"[bold green]+{patch.lines_added}[/bold green] / "
-            f"[bold red]-{patch.lines_removed}[/bold red] lines"
+        render_patch_review_card(
+            target_path=patch.target_path,
+            lines_added=patch.lines_added,
+            lines_removed=patch.lines_removed,
+            unified_diff=patch.unified_diff,
+            risk_description="modifies a workspace file",
         )
-        _render_syntax_diff(patch.unified_diff, str(patch.target_path))
     except UserCancelledOperation:
         console.print("[dim]Preview cancelled.[/dim]")
     except Exception as exc:
@@ -120,14 +124,13 @@ def _apply_patch() -> None:
             new_content = f.read()
 
         patch = propose_patch(target_path=target_p, new_content=new_content)
-        console.print(
-            f"\n[bold cyan]File:[/bold cyan] {patch.target_path} | "
-            f"[bold green]+{patch.lines_added}[/bold green] / "
-            f"[bold red]-{patch.lines_removed}[/bold red] lines"
+        approved = prompt_patch_approval(
+            target_path=patch.target_path,
+            lines_added=patch.lines_added,
+            lines_removed=patch.lines_removed,
+            unified_diff=patch.unified_diff,
+            risk_description="modifies a workspace file",
         )
-        _render_syntax_diff(patch.unified_diff, str(patch.target_path))
-
-        approved = prompt_confirm(f"Apply this patch to '{patch.target_path}'?", default=False)
         if not approved:
             console.print("[yellow]Patch rejected. No changes were applied.[/yellow]")
         else:
@@ -157,25 +160,11 @@ def _eval_command() -> None:
 
         explanation = prompt_text("Optional explanation or context", default="")
         action = evaluate_command_for_approval(command_str, explanation=explanation)
-
-        risk_color = (
-            "green" if action.risk_level == CommandRiskLevel.SAFE_READ
-            else ("yellow" if action.risk_level == CommandRiskLevel.MODERATE else "red")
-        )
-
-        panel_content = (
-            f"[bold]Command:[/bold] [bold white]{action.command}[/bold white]\n"
-            f"[bold]Risk Level:[/bold] [{risk_color}]{action.risk_level.value}[/{risk_color}]\n"
-            f"[bold]Requires Explicit Override:[/bold] {action.requires_explicit_override}\n"
-            f"[bold]Explanation:[/bold] {action.explanation}"
-        )
-        console.print(
-            Panel(
-                panel_content,
-                title="Command Safety Evaluation",
-                box=ROUNDED,
-                border_style=risk_color,
-            )
+        render_cmd_eval_card(
+            command_str=action.command,
+            risk_level=action.risk_level,
+            requires_explicit_override=action.requires_explicit_override,
+            explanation=action.explanation,
         )
     except UserCancelledOperation:
         console.print("[dim]Evaluation cancelled.[/dim]")

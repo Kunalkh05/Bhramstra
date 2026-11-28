@@ -21,7 +21,6 @@ from brahmastra.tui.prompts import (
     prompt_choice,
     prompt_text,
     prompt_secret,
-    prompt_confirm,
     UserCancelledOperation,
 )
 
@@ -216,7 +215,13 @@ def _revoke_key() -> None:
         if not label:
             return
 
-        confirm = prompt_confirm(f"Revoke credential '{label}' on account '{account_name}'?", default=False)
+        from brahmastra.tui.cards import prompt_destructive_confirmation
+        confirm = prompt_destructive_confirmation(
+            action_label="Revoke Credential",
+            target_identifier=f"account '{account_name}', credential '{label}'",
+            risk_notice="Disables credential for routing and marks status as REVOKED",
+            console_instance=console,
+        )
         if not confirm:
             console.print("[yellow]Aborted.[/yellow]")
             return
@@ -245,9 +250,12 @@ def _remove_key() -> None:
         if not label:
             return
 
-        confirm = prompt_confirm(
-            f"Permanently DELETE credential '{label}' on account '{account_name}' from OS Vault?",
-            default=False,
+        from brahmastra.tui.cards import prompt_destructive_confirmation
+        confirm = prompt_destructive_confirmation(
+            action_label="Permanently Delete Credential",
+            target_identifier=f"account '{account_name}', credential '{label}'",
+            risk_notice="Permanently removes secret from native OS Vault and database",
+            console_instance=console,
         )
         if not confirm:
             console.print("[yellow]Aborted.[/yellow]")

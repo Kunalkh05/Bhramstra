@@ -5,7 +5,7 @@ from enum import Enum
 from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 
 class PatchStatus(str, Enum):
@@ -37,10 +37,13 @@ class FilePatch:
     original_content: str
     new_content: str
     unified_diff: str
+    root_dir: Optional[Path] = None
+    original_exists: bool = False
     lines_added: int = 0
     lines_removed: int = 0
     status: PatchStatus = PatchStatus.PENDING
     backup_path: Optional[Path] = None
+    created_directories: List[Path] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 

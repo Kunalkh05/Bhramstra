@@ -15,8 +15,14 @@ from brahmastra.domain.providers.models import (
     GenerationRequest,
     GenerationResponse,
     GenerationUsage,
+    AudioContentPart,
+    ImageContentPart,
+    PDFContentPart,
     ModelInfo,
     ModelCapability,
+    VideoContentPart,
+    TextContentPart,
+    ToolCall,
     HealthStatus,
 )
 from brahmastra.domain.providers.exceptions import (
@@ -222,7 +228,7 @@ class SSRFProtectingTransport(httpx.HTTPTransport):
 
 class OllamaAdapter(ProviderInterface):
     """
-    Adapter for Ollama local runtime executing on macOS, Linux, and Windows.
+    Adapter for local or explicitly configured remote Ollama runtimes.
     Secured against SSRF and DNS rebinding via connection-time IP validation and socket pinning.
     """
 
@@ -265,6 +271,19 @@ class OllamaAdapter(ProviderInterface):
             ip_candidates.append(direct_ip)
         except ValueError:
             pass
+
+        # Dynamic DNS services encode an address in four hostname labels
+        # (for example 169.254.169.254.nip.io). Validate that embedded
+        # destination even when this resolver currently returns another IP.
+        labels = cleaned_host.split(".")
+        for start in range(max(0, len(labels) - 3)):
+            octets = labels[start:start + 4]
+            if len(octets) != 4 or not all(part.isdecimal() for part in octets):
+                continue
+            try:
+                ip_candidates.append(ipaddress.IPv4Address(".".join(octets)))
+            except ipaddress.AddressValueError:
+                continue
 
         # 3. DNS resolution via socket.getaddrinfo to preflight-resolve hostnames
         try:
@@ -347,12 +366,69 @@ class OllamaAdapter(ProviderInterface):
         if request.max_tokens:
             options["num_predict"] = request.max_tokens
 
+        messages = []
+        for message in request.messages:
+            if isinstance(message.content, str):
+                content = message.content
+                images = []
+            else:
+                if any(isinstance(part, AudioContentPart) for part in message.content):
+                    raise InvalidRequestError(
+                        "This Ollama chat adapter does not support audio input transport.",
+                        provider="ollama",
+                    )
+                if any(isinstance(part, PDFContentPart) for part in message.content):
+                    raise InvalidRequestError(
+                        "This Ollama chat adapter does not support native PDF input transport.",
+                        provider="ollama",
+                    )
+                if any(isinstance(part, VideoContentPart) for part in message.content):
+                    raise InvalidRequestError(
+                        "This Ollama chat adapter does not support video input transport.",
+                        provider="ollama",
+                    )
+                text_parts = [part.text for part in message.content if isinstance(part, TextContentPart)]
+                images = [part.data for part in message.content if isinstance(part, ImageContentPart)]
+                content = "\n".join(text_parts)
+            rendered_message = {"role": message.role, "content": content}
+            if message.role == "tool" and message.name:
+                rendered_message["tool_name"] = message.name
+            elif message.name:
+                rendered_message["name"] = message.name
+            if message.tool_calls:
+                rendered_message["tool_calls"] = [
+                    {
+                        "type": "function",
+                        "function": {
+                            "index": index,
+                            "name": call.name,
+                            "arguments": call.arguments,
+                        }
+                    }
+                    for index, call in enumerate(message.tool_calls)
+                ]
+            if images:
+                rendered_message["images"] = images
+            messages.append(rendered_message)
+
         payload = {
             "model": request.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": messages,
             "stream": False,
             "options": options,
         }
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    },
+                }
+                for tool in request.tools
+            ]
 
         try:
             with self._get_client(timeout=self.timeout) as client:
@@ -362,6 +438,21 @@ class OllamaAdapter(ProviderInterface):
 
             message = data.get("message", {})
             content = message.get("content", "")
+            tool_calls = []
+            for call in message.get("tool_calls", []):
+                function = call.get("function", {})
+                arguments = function.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    raise InvalidRequestError(
+                        "Ollama returned non-object tool arguments.", provider="ollama"
+                    )
+                tool_calls.append(
+                    ToolCall(
+                        id=f"ollama_call_{len(tool_calls)}",
+                        name=function.get("name", ""),
+                        arguments=arguments,
+                    )
+                )
             finish_reason = data.get("done_reason") or ("stop" if data.get("done") else None)
 
             usage = GenerationUsage(
@@ -375,6 +466,7 @@ class OllamaAdapter(ProviderInterface):
                 model=data.get("model", request.model),
                 usage=usage,
                 finish_reason=finish_reason,
+                tool_calls=tool_calls,
             )
         except Exception as exc:
             self._handle_http_error(exc)
@@ -394,6 +486,26 @@ class OllamaAdapter(ProviderInterface):
                 details = item.get("details", {})
                 param_size = details.get("parameter_size", "unknown")
                 family = details.get("family", "")
+                capabilities = [
+                    ModelCapability.CHAT,
+                    ModelCapability.STREAMING,
+                    ModelCapability.JSON_OUTPUT,
+                ]
+                # Ollama's /api/show capabilities are authoritative; do not infer
+                # vision from a model's marketing name or family string.
+                try:
+                    with self._get_client(timeout=10.0) as show_client:
+                        show_res = show_client.post(
+                            f"{self.endpoint}/api/show", json={"model": model_name}
+                        )
+                        show_res.raise_for_status()
+                        declared = show_res.json().get("capabilities", [])
+                    if "vision" in declared:
+                        capabilities.append(ModelCapability.VISION)
+                    if "tools" in declared:
+                        capabilities.append(ModelCapability.FUNCTION_CALLING)
+                except Exception:
+                    pass
 
                 models.append(
                     ModelInfo(
@@ -401,13 +513,13 @@ class OllamaAdapter(ProviderInterface):
                         name=f"{model_name} ({param_size})",
                         provider="ollama",
                         context_window=4096,
-                        capabilities=[
-                            ModelCapability.CHAT,
-                            ModelCapability.STREAMING,
-                            ModelCapability.JSON_OUTPUT,
-                        ],
-                        is_local=True,
-                        description=f"Local {family} model ({param_size})",
+                        capabilities=capabilities,
+                        is_local=self.is_declared_local,
+                        description=(
+                            f"Local {family} model ({param_size})"
+                            if self.is_declared_local
+                            else f"Remote Ollama {family} model ({param_size})"
+                        ),
                     )
                 )
             return models

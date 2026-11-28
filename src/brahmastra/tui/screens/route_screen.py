@@ -2,6 +2,7 @@
 Route simulation screen for BRAHMASTRA TUI.
 """
 
+from typing import Optional
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -14,9 +15,13 @@ from brahmastra.tui.prompts import prompt_text, prompt_confirm, prompt_choice, U
 console = Console()
 
 
-def render_route_screen() -> None:
+def render_route_screen(
+    constraints: Optional[RoutingConstraints] = None,
+    preference: RoutingPreference = RoutingPreference.LOCAL_FIRST,
+) -> None:
     """Prompt user for task and simulate routing without execution."""
     console.print(Panel("[bold cyan]Explainable Model Routing Simulation[/bold cyan]", expand=False))
+    base_constraints = constraints or RoutingConstraints()
 
     org = get_active_org_name()
     if not org:
@@ -38,24 +43,44 @@ def render_route_screen() -> None:
             [
                 ("local", "Local First (prefer Ollama models on local hardware)", RoutingPreference.LOCAL_FIRST),
                 ("cloud", "Cloud First (prefer high-capacity remote providers)", RoutingPreference.CLOUD_FIRST),
+                ("balanced", "Balanced (neutral preference between local and cloud)", RoutingPreference.BALANCED),
             ],
-            default_idx=0,
+            default_idx={
+                RoutingPreference.LOCAL_FIRST: 0,
+                RoutingPreference.CLOUD_FIRST: 1,
+                RoutingPreference.BALANCED: 2,
+            }.get(preference, 0),
         )
 
-        local_only = prompt_confirm("Strict local execution only (zero network transmission)?", default=False)
-        min_context_str = prompt_text("Minimum required context window in tokens", default="0")
+        if base_constraints.require_local:
+            console.print("[dim]Local-only routing is active for this workspace session.[/dim]")
+            local_only = True
+        else:
+            local_only = prompt_confirm(
+                "Strict local execution only (zero network transmission)?",
+                default=False,
+            )
+        min_context_str = prompt_text(
+            "Minimum required context window in tokens",
+            default=str(base_constraints.min_context_window),
+        )
         try:
-            min_context = int(min_context_str)
+            min_context = max(base_constraints.min_context_window, int(min_context_str))
         except ValueError:
-            min_context = 0
+            min_context = base_constraints.min_context_window
 
     except UserCancelledOperation:
         console.print("[dim]Simulation cancelled.[/dim]")
         return
 
     constraints = RoutingConstraints(
-        require_local=local_only,
+        require_local=base_constraints.require_local or local_only,
+        require_capabilities=base_constraints.require_capabilities,
         min_context_window=min_context,
+        allowed_providers=base_constraints.allowed_providers,
+        blocked_models=base_constraints.blocked_models,
+        required_model_id=base_constraints.required_model_id,
+        required_provider=base_constraints.required_provider,
     )
 
     console.print(f"\n[dim]Evaluating candidates for organization '{org}'...[/dim]")

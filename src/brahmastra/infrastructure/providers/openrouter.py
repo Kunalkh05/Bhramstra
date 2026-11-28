@@ -3,6 +3,7 @@ OpenRouter API provider adapter.
 """
 
 import time
+import json
 from typing import List, Optional
 import httpx
 
@@ -11,9 +12,15 @@ from brahmastra.domain.providers.models import (
     GenerationRequest,
     GenerationResponse,
     GenerationUsage,
+    AudioContentPart,
+    ImageContentPart,
+    PDFContentPart,
     ModelInfo,
     ModelCapability,
+    TextContentPart,
+    ToolCall,
     HealthStatus,
+    VideoContentPart,
 )
 from brahmastra.domain.providers.exceptions import (
     AuthenticationError,
@@ -114,14 +121,74 @@ class OpenRouterAdapter(ProviderInterface):
             )
 
         url = f"{self.endpoint}/chat/completions"
+        messages = []
+        for message in request.messages:
+            if isinstance(message.content, str):
+                content = message.content
+            else:
+                content = []
+                for part in message.content:
+                    if isinstance(part, TextContentPart):
+                        content.append({"type": "text", "text": part.text})
+                    elif isinstance(part, ImageContentPart):
+                        data_url = f"data:{part.media_type};base64,{part.data}"
+                        content.append({"type": "image_url", "image_url": {"url": data_url}})
+                    elif isinstance(part, AudioContentPart):
+                        content.append(
+                            {"type": "input_audio", "input_audio": {"data": part.data, "format": part.format}}
+                        )
+                    elif isinstance(part, PDFContentPart):
+                        data_url = f"data:application/pdf;base64,{part.data}"
+                        content.append(
+                            {
+                                "type": "file",
+                                "file": {"filename": part.filename, "file_data": data_url},
+                            }
+                        )
+                    elif isinstance(part, VideoContentPart):
+                        data_url = f"data:{part.media_type};base64,{part.data}"
+                        content.append(
+                            {"type": "video_url", "video_url": {"url": data_url}}
+                        )
+            rendered = {"role": message.role, "content": content}
+            if message.name:
+                rendered["name"] = message.name
+            if message.tool_call_id:
+                rendered["tool_call_id"] = message.tool_call_id
+            if message.tool_calls:
+                rendered["tool_calls"] = [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {
+                            "name": call.name,
+                            "arguments": json.dumps(call.arguments),
+                        },
+                    }
+                    for call in message.tool_calls
+                ]
+            messages.append(rendered)
+
         payload = {
             "model": request.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": messages,
             "temperature": request.temperature,
             "stream": request.stream,
         }
         if request.max_tokens:
             payload["max_tokens"] = request.max_tokens
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    },
+                }
+                for tool in request.tools
+            ]
 
         try:
             with httpx.Client(timeout=self.timeout) as client:
@@ -130,7 +197,31 @@ class OpenRouterAdapter(ProviderInterface):
                 data = res.json()
 
             choice = data["choices"][0]
-            content = choice["message"]["content"]
+            raw_message = choice["message"]
+            content = raw_message.get("content") or ""
+            tool_calls = []
+            for call in raw_message.get("tool_calls", []):
+                function = call.get("function", {})
+                raw_arguments = function.get("arguments", {})
+                if isinstance(raw_arguments, str):
+                    try:
+                        raw_arguments = json.loads(raw_arguments)
+                    except json.JSONDecodeError as exc:
+                        raise InvalidRequestError(
+                            f"OpenRouter returned invalid JSON arguments for tool '{function.get('name', '')}'.",
+                            provider="openrouter",
+                        ) from exc
+                if not isinstance(raw_arguments, dict):
+                    raise InvalidRequestError(
+                        "OpenRouter returned non-object tool arguments.", provider="openrouter"
+                    )
+                tool_calls.append(
+                    ToolCall(
+                        id=call.get("id") or f"call_{len(tool_calls)}",
+                        name=function.get("name", ""),
+                        arguments=raw_arguments,
+                    )
+                )
             finish_reason = choice.get("finish_reason")
 
             usage_data = data.get("usage", {})
@@ -145,6 +236,7 @@ class OpenRouterAdapter(ProviderInterface):
                 model=data.get("model", request.model),
                 usage=usage,
                 finish_reason=finish_reason,
+                tool_calls=tool_calls,
             )
         except Exception as exc:
             self._handle_http_error(exc)
@@ -167,9 +259,25 @@ class OpenRouterAdapter(ProviderInterface):
 
                 capabilities = [ModelCapability.CHAT]
                 arch = item.get("architecture", {})
-                modality = arch.get("modality", "")
-                if "multimodal" in modality or "image" in modality:
+                modality = str(arch.get("modality", "")).lower()
+                input_side = modality.split("->", maxsplit=1)[0]
+                input_modalities = {
+                    str(value).lower()
+                    for value in arch.get("input_modalities", [])
+                }
+                if "image" in input_side or "image" in input_modalities:
                     capabilities.append(ModelCapability.VISION)
+                if "audio" in input_side or "audio" in input_modalities:
+                    capabilities.append(ModelCapability.AUDIO)
+                if "video" in input_side or "video" in input_modalities:
+                    capabilities.append(ModelCapability.VIDEO)
+                # OpenRouter's file parser accepts PDF inputs for any catalog
+                # model, using native handling where available and provider
+                # parsing otherwise. This is adapter capability, not a claim
+                # that every underlying model natively understands PDFs.
+                capabilities.append(ModelCapability.PDF)
+                if "tools" in {str(value).lower() for value in (item.get("supported_parameters") or [])}:
+                    capabilities.append(ModelCapability.FUNCTION_CALLING)
                 capabilities.append(ModelCapability.STREAMING)
 
                 models.append(

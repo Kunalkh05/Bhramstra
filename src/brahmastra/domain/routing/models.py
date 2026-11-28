@@ -22,6 +22,8 @@ class RoutingConstraints(BaseModel):
     min_context_window: int = Field(0, ge=0)
     allowed_providers: Optional[List[str]] = None
     blocked_models: List[str] = []
+    required_model_id: Optional[str] = None
+    required_provider: Optional[str] = None
 
 
 class CandidateEvaluation(BaseModel):

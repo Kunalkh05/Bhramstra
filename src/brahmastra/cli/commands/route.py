@@ -29,6 +29,8 @@ console = Console()
 def route_command(
     task: str = typer.Argument(..., help="Prompt or task to route"),
     org: Optional[str] = typer.Option(None, "--org", help="Target organization (defaults to active org)"),
+    model: Optional[str] = typer.Option(None, "--model", help="Pin routing to a model ID"),
+    provider: Optional[str] = typer.Option(None, "--provider", help="Provider for --model when IDs overlap"),
     local_only: bool = typer.Option(False, "--local-only", "-l", help="Enforce local execution only (zero network)"),
     vision: bool = typer.Option(False, "--vision", help="Require vision/multimodal capabilities"),
     min_context: int = typer.Option(0, "--min-context", help="Minimum required context window in tokens"),
@@ -52,6 +54,8 @@ def route_command(
         require_local=local_only,
         require_capabilities=req_caps,
         min_context_window=min_context,
+        required_model_id=model,
+        required_provider=provider,
     )
     pref = RoutingPreference.CLOUD_FIRST if cloud_first else RoutingPreference.LOCAL_FIRST
 
@@ -103,6 +107,8 @@ def route_command(
 def run_command_handler(
     task: str = typer.Argument(..., help="Prompt or task to execute"),
     org: Optional[str] = typer.Option(None, "--org", help="Target organization (defaults to active org)"),
+    model: Optional[str] = typer.Option(None, "--model", help="Pin execution to a model ID"),
+    provider: Optional[str] = typer.Option(None, "--provider", help="Provider for --model when IDs overlap"),
     local_only: bool = typer.Option(False, "--local-only", "-l", help="Enforce local execution only"),
 ):
     """
@@ -113,7 +119,11 @@ def run_command_handler(
         console.print("[bold red]Error:[/bold red] No active organization set. Run 'brahmastra org switch <name>'.")
         raise typer.Exit(code=1)
 
-    constraints = RoutingConstraints(require_local=local_only)
+    constraints = RoutingConstraints(
+        require_local=local_only,
+        required_model_id=model,
+        required_provider=provider,
+    )
     req = GenerationRequest(
         model="",  # Filled dynamically by router
         messages=[ChatMessage(role="user", content=task)],

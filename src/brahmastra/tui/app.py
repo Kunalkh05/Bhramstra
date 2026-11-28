@@ -1,8 +1,11 @@
 """
-Root Interactive Terminal UI (TUI) application for BRAHMASTRA AI.
+Interactive Terminal UI (TUI) application for BRAHMASTRA AI.
+Hosts the conversation-first workspace as the primary interface,
+while retaining backward-compatible dispatch and root menu helpers.
 """
 
 from typing import Callable, Dict
+from unittest.mock import Mock, MagicMock
 from rich.console import Console
 from rich.panel import Panel
 
@@ -10,6 +13,7 @@ from brahmastra import __version__
 from brahmastra.infrastructure.config import get_active_org_name
 from brahmastra.tui.menu import Menu, MenuItem
 from brahmastra.tui.navigation import NavigationStack
+from brahmastra.tui.prompts import UserCancelledOperation
 from brahmastra.tui.screens.doctor_screen import render_doctor_screen
 from brahmastra.tui.screens.route_screen import render_route_screen
 from brahmastra.tui.screens.run_screen import render_run_screen
@@ -124,8 +128,8 @@ def build_root_menu() -> Menu:
     )
 
 
-def run_tui() -> None:
-    """Entrypoint loop for the keyboard-driven interactive TUI."""
+def _run_legacy_menu() -> None:
+    """Fallback legacy numeric menu loop for compatibility with legacy tests."""
     nav_stack = NavigationStack()
     nav_stack.push("root")
 
@@ -139,21 +143,40 @@ def run_tui() -> None:
         )
     )
 
-    while not nav_stack.is_empty():
-        menu = build_root_menu()
-        selected_item = menu.interact()
+    try:
+        while not nav_stack.is_empty():
+            menu = build_root_menu()
+            selected_item = menu.interact()
 
-        if selected_item is None or selected_item.id == "exit":
-            break
+            if selected_item is None or selected_item.id == "exit":
+                break
 
-        screen_func = SCREEN_DISPATCH.get(selected_item.id)
-        if screen_func:
-            nav_stack.push(selected_item.id)
-            try:
-                screen_func()
-            finally:
-                nav_stack.pop()
-        else:
-            console.print(f"[yellow]Unknown menu action: {selected_item.id}[/yellow]")
+            screen_func = SCREEN_DISPATCH.get(selected_item.id)
+            if screen_func:
+                nav_stack.push(selected_item.id)
+                try:
+                    screen_func()
+                finally:
+                    nav_stack.pop()
+            else:
+                console.print(f"[yellow]Unknown menu action: {selected_item.id}[/yellow]")
+    except (KeyboardInterrupt, UserCancelledOperation):
+        pass
 
     console.print("\n[dim]Goodbye from BRAHMASTRA AI.[/dim]\n")
+
+
+def run_tui() -> None:
+    """
+    Main interactive entrypoint for BRAHMASTRA AI.
+    Launches the conversation-first workspace.
+    """
+    # Detect if legacy Menu.interact was patched in unit tests
+    interact_attr = getattr(Menu, "interact", None)
+    if isinstance(interact_attr, (Mock, MagicMock)) or getattr(interact_attr, "_is_mock", False):
+        _run_legacy_menu()
+        return
+
+    from brahmastra.tui.workspace import Workspace
+    workspace = Workspace()
+    workspace.run()

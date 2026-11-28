@@ -52,19 +52,26 @@ Simply run `bra`, `brahma`, or `brahmastra` without any arguments in your termin
 bra
 ```
 
-- **Navigation:** Use `Up` / `Down` arrows or `j` / `k` keys to browse menu items.
-- **Selection:** Press `Enter` or type the number corresponding to any action.
-- **Search & Filter:** Type `/` followed by search terms to instantly filter menu options (e.g. `/vault`, `/route`).
-- **Return / Back:** Press `Esc` to return to the parent menu.
-- **Exit:** Press `Ctrl+C` or select `Exit` to cleanly return to your shell.
+- **Conversation:** Type a request and press `Enter`; use `Ctrl+J` to add a line. `Ctrl+G` opens the draft in `$EDITOR`.
+- **Command picker:** Type `/` to open the searchable action palette, then filter by command and press `Enter`. Use the arrow keys to move through matches and `Esc` to close it.
+- **Choose a model:** Run `/model` to search cached models for the active organization, or select **Auto route** to let BRAHMASTRA choose each time. The current selection appears in the workspace status.
+- **Choose a route policy:** Run `/route mode` for automatic, local-only, cloud-first, or balanced routing. The choice applies to the current workspace session.
+- **Choose input processing:** Run `/input` to select **Native media**, **PDF visual**, or **Local text**. Native media sends supported original bytes only on a compatible provider/model route. PDF visual requires `pip install -e '.[pdf-visual]'`; it renders at most ten evenly sampled pages locally, sends the page images and extracted selectable text through a vision-capable route, and never sends the original PDF bytes. Sampling may omit pages. Local text runs OCR/transcription on this machine, sends derived text only, and requires `pip install -e '.[ocr,asr,video]'`; OCR also requires the system Tesseract executable, and ASR uses only a cached/local model selected by `BRAHMASTRA_WHISPER_MODEL` (default `base`). Local video mode samples up to ten frames for OCR and transcribes its audio track when present; it does not provide full visual video understanding. These settings are independent of route locality: a remote model always requires a send review.
+- **Select context:** Run `/attach` or choose it from the `/` palette to search project files and directories and insert the selected `@path` into your draft. To attach a specific local file directly, use `/attach "~/Documents/brief.pdf"`; paths outside the project are read-only and receive the same type, size, and protected-file checks. The composer shows referenced files in its context strip; edit the `@path` text directly or use `/attachments` to remove a reference. You can also type `@` and use Tab completion. Selected paths stay editable in the draft until you send it.
+- **Reference project or external context:** Include a file or directory with `@path`, for example `Summarize @docs/brief.pdf`, `Compare @data/sales.xlsx with the project`, or `Explain @src/`. Use an explicit absolute path (or `~/...`) to attach a local document outside the project. Directory mentions provide a bounded, names-only manifest; attach specific files when you want their contents included. Text, CSV, and supported document formats are extracted locally and labeled by source. Install `pip install -e '.[documents]'` for PDF, XLSX, and create-only DOCX support.
+- **Agent execution mode:** `/mode` opens Plan (read-only project inspection; no file proposal tools are exposed, and the response stays in a Plan review card) and Ask (stage edits, then review each proposed diff). This mode is independent from `/model`, `/route`, and `/input`.
+- **Project agent:** For natural-language tasks, BRAHMASTRA can list, search, and read supported project files, then stage proposed file contents. It shows tool-level progress without printing file contents and presents each diff for approval before writing. In Ask mode, it can also request build, formatter, or test commands; each exact command gets a separate risk and approval card before running without a shell, with a timeout and bounded output. Approved command output stays in this session as untrusted context and is listed in the next remote-consent preview. Commands run with your OS account's access and are not sandboxed to the project directory. This requires a cached model/provider route that advertises function calling.
+- **Media and project-editing support:** PNG, JPEG, WebP, and GIF inputs can be sent to a cached vision-capable model. Bounded raster images embedded in DOCX, PPTX, and XLSX files are extracted and routed as images; the pre-send preview shows each one. Audio and MP4/MPEG/MOV/WebM inputs can be sent through OpenRouter only when the selected model advertises the corresponding capability; format support remains provider-specific. Ollama currently supports image input but not audio, native PDF, or video transport. Selectable PDF text is extracted locally; scanned/mixed PDFs can use OpenRouter's PDF parser/OCR, or `/input pdf-visual` can render up to ten sampled pages locally and send the images through a vision-capable route. The PDF visual preview states that the original file is not sent. The project agent can stage simple `.xlsx` cell values, formulas, and number formats for explicit semantic review before applying; it does not calculate formulas and refuses workbooks with unsupported macro, external-data, pivot, or control parts. It can create new `.docx` reports from reviewed headings, paragraphs, lists, tables, page breaks, and project PNG/JPEG images; existing DOCX files and PPTX files cannot yet be edited or rewritten. Broader workbook editing is also unsupported. Unsupported inputs stop with a clear message instead of being silently omitted.
+- **Approvals:** Review the displayed diff or action details, then use the highlighted keyboard choices to approve or deny. Cancellation keeps the safe default.
+- **Exit:** Press `Ctrl+C` twice or run `/exit`.
 
 #### 2. Direct CLI Subcommands (Scriptable & Non-Interactive)
 All commands can also be executed directly for terminal automation, scripting, and CI pipelines:
 
 ```bash
 bra doctor                     # Run local environment diagnostics
-bra route "Refactor auth"      # Simulate model routing decision
-bra run "Generate test suite"  # Execute prompt via optimal model
+bra route "Refactor auth" --model qwen2.5-coder:14b  # Simulate a pinned model route
+bra run "Generate test suite" --model claude-sonnet   # Execute using a pinned model
 bra analyze .                  # Perform AST inspection & secret scan
 bra key list                   # View stored credentials in OS Vault
 bra models list                # Inspect cached model catalog
@@ -78,21 +85,10 @@ bra eval list                  # View benchmark suites
 
 ## Project Status
 
-- **Current Milestone:** Milestone 1 (CLI Shell & System Diagnostics)
-- **Roadmap:**
-  - [x] Milestone 0: Baseline documentation, safety standards, and project hygiene.
-  - [x] Milestone 1: Minimal CLI shell (`--help`, `--version`, `doctor`), automated tests.
-  - [ ] Milestone 2: Organization CRUD and active profile switching.
-  - [ ] Milestone 3: Vault abstraction and macOS Keychain integration.
-  - [ ] Milestone 4: Credential lifecycle and organization-account assignments.
-  - [ ] Milestone 5: Provider contract, OpenRouter & Ollama adapters.
-  - [ ] Milestone 6: Model registry, health status, and usage tracking.
-  - [ ] Milestone 7: Explainable routing engine.
-  - [ ] Milestone 8: Read-only repository analysis.
-  - [ ] Milestone 9: User-approved code changes and patch inspection.
-  - [ ] Milestone 10: Sandboxed execution & bounded retries.
-  - [ ] Milestone 11: Evaluation harness & benchmarks.
-  - [ ] Milestone 12: Security hardening & production packaging.
+- **Current focus:** Making BRAHMASTRA a provider-independent coding workspace with multimodal context, organization-scoped model routing, and explicit review before project changes.
+- **Implemented foundation:** Interactive TUI, organization-scoped model picker, routing policies, native and local media paths, safe document readers, bounded project tools, Plan and Ask modes, staged text/workbook/document changes, and separately approved commands.
+- **Known limits:** Clipboard image/video paste, transcript streaming, session resume/compaction, broad Office-format editing, a true OS command sandbox, and post-change verification automation are not implemented. Media support depends on optional readers, adapter serialization, and the selected model's declared capability; unsupported formats are reported rather than guessed.
+- **Detailed status and design:** See [Multimodal Project Agent: Research and Architecture](docs/architecture/multimodal-agent-architecture.md).
 
 ---
 

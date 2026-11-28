@@ -112,3 +112,39 @@ def test_prompt_choice_selection():
     with mock.patch("brahmastra.tui.prompts.prompt", side_effect=KeyboardInterrupt):
         with pytest.raises(UserCancelledOperation):
             prompt_choice("Pick one", choices)
+
+
+def test_prompt_choice_arrow_key_bindings():
+    choices = [("a", "Option A", "VAL_A"), ("b", "Option B", "VAL_B"), ("c", "Option C", "VAL_C")]
+    captured_kb = {}
+
+    def mock_prompt(message, key_bindings=None):
+        captured_kb["kb"] = key_bindings
+        return "1"
+
+    with mock.patch("brahmastra.tui.prompts.prompt", side_effect=mock_prompt):
+        res = prompt_choice("Pick one", choices)
+        assert res == "VAL_A"
+
+    kb = captured_kb["kb"]
+    assert kb is not None
+
+    mock_event = mock.MagicMock()
+    mock_event.app.current_buffer.text = ""
+
+    down_bindings = [b for b in kb.bindings if any(k.value == "down" for k in b.keys)]
+    assert len(down_bindings) >= 1
+    down_bindings[0].handler(mock_event)
+    assert mock_event.app.current_buffer.text == "1"
+
+    down_bindings[0].handler(mock_event)
+    assert mock_event.app.current_buffer.text == "2"
+
+    up_bindings = [b for b in kb.bindings if any(k.value == "up" for k in b.keys)]
+    assert len(up_bindings) >= 1
+    up_bindings[0].handler(mock_event)
+    assert mock_event.app.current_buffer.text == "1"
+
+    # Up wraps to last option
+    up_bindings[0].handler(mock_event)
+    assert mock_event.app.current_buffer.text == "3"

@@ -50,6 +50,23 @@ class RoutingEngine:
                 is_eligible = False
                 disqualification_reasons.append(f"Model '{model.id}' is explicitly in blocked_models list.")
 
+            # Explicit model/provider selections are hard constraints. The UI and CLI
+            # can pin a model without bypassing organization or privacy checks.
+            if constraints.required_model_id and model.id != constraints.required_model_id:
+                is_eligible = False
+                disqualification_reasons.append(
+                    f"Model '{model.id}' does not match selected model '{constraints.required_model_id}'."
+                )
+
+            if (
+                constraints.required_provider
+                and model.provider.lower() != constraints.required_provider.lower()
+            ):
+                is_eligible = False
+                disqualification_reasons.append(
+                    f"Provider '{model.provider}' does not match selected provider '{constraints.required_provider}'."
+                )
+
             # Constraint 2: Local execution requirement
             if constraints.require_local and not model.is_local:
                 is_eligible = False

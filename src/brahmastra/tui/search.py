@@ -30,7 +30,8 @@ def filter_menu_items(
     for idx, item in enumerate(items):
         label = getattr(item, "label", str(item)).lower()
         desc = getattr(item, "description", "").lower()
-        combined = f"{label} {desc}"
+        item_id = getattr(item, "id", "").lower()
+        combined = f"{label} {desc} {item_id}"
 
         if all(token in combined for token in tokens):
             matched_indices.append(idx)
