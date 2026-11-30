@@ -31,6 +31,7 @@ from brahmastra.cli.commands.analyze import analyze_command
 from brahmastra.cli.commands.patch import patch_app
 from brahmastra.cli.commands.test_cmd import test_command
 from brahmastra.cli.commands.eval_cmd import eval_app
+from brahmastra.cli.commands.embeddings import embeddings_app
 from brahmastra.infrastructure.security.log_sanitizer import install_global_sanitizer
 
 # Install global logging security filter
@@ -51,6 +52,7 @@ app.add_typer(models_app, name="models")
 app.add_typer(usage_app, name="usage")
 app.add_typer(patch_app, name="patch")
 app.add_typer(eval_app, name="eval")
+app.add_typer(embeddings_app, name="embeddings")
 
 # Standalone top-level commands
 app.command(name="route")(route_command)

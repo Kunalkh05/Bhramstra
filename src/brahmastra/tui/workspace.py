@@ -49,7 +49,11 @@ from brahmastra.application.use_cases.patch_use_cases import (
 from brahmastra.application.use_cases.office_file_use_cases import apply_workbook_proposal
 from brahmastra.application.use_cases.document_file_use_cases import apply_docx_proposal
 from brahmastra.application.use_cases.project_command_use_cases import execute_project_command
-from brahmastra.application.use_cases.model_registry_use_cases import get_cached_models
+from brahmastra.application.use_cases.model_registry_use_cases import (
+    get_cached_models,
+    sync_models_for_account,
+)
+from brahmastra.application.use_cases.credential_use_cases import list_provider_accounts
 from brahmastra.application.use_cases.routing_use_cases import resolve_route
 from brahmastra.application.use_cases.context_use_cases import (
     AttachmentError,
@@ -62,7 +66,12 @@ from brahmastra.application.use_cases.context_use_cases import (
     ingest_file,
     read_validated_file_bytes,
 )
-from brahmastra.infrastructure.config import get_active_org_name
+from brahmastra.infrastructure.config import (
+    get_active_org_name,
+    has_remote_route_approval,
+    approve_remote_route,
+    clear_remote_route_approvals,
+)
 from brahmastra.tui.prompts import (
     prompt_confirm,
     prompt_text,
@@ -896,7 +905,30 @@ class Workspace:
         extra_arg = parts[2].strip() if len(parts) > 2 else ""
 
         # Org commands
-        if base == "model":
+        if base == "embeddings":
+            from brahmastra.cli.commands.embeddings import models, index, search
+            if sub == "models":
+                models(account=None, org=None)
+            elif sub == "index":
+                index(Path.cwd(), None, None, None, None, False)
+            elif sub == "search" and extra_arg:
+                search(extra_arg, Path.cwd(), None, None, None, 5)
+            else:
+                self.console.print("[yellow]Use /embeddings models, /embeddings index, or /embeddings search <query>.[/yellow]")
+            return
+        elif base == "privacy":
+            if sub == "reset":
+                clear_remote_route_approvals()
+                self.console.print(
+                    "[green]Remembered remote route approvals cleared. You’ll be asked again before the next remote send.[/green]"
+                )
+            else:
+                self.console.print(
+                    "[dim]Remote send approvals are saved per organization, project, provider account, and model. "
+                    "Use /privacy reset to forget them.[/dim]"
+                )
+            return
+        elif base == "model":
             self._select_model()
             return
         elif base == "route" and sub == "mode":
@@ -1053,7 +1085,7 @@ class Workspace:
         else:
             self.console.print(f"[yellow]No dedicated handler for {cmd_name}[/yellow]")
 
-    def handle_prompt_turn(self, prompt_content: str, confirm: bool = False) -> None:
+    def handle_prompt_turn(self, prompt_content: str) -> None:
         """
         Processes a natural language prompt through the routed generation use case.
         Accumulates in-memory ChatMessage history and reports truthful metadata.
@@ -1186,8 +1218,45 @@ class Workspace:
             self.state.draft = original_prompt
             return
         if not preflight_route.selected_model_id or not preflight_route.selected_provider:
+            # First use commonly reaches this point after the user has configured
+            # an account and key but has not yet discovered the separate catalog
+            # sync command. Offer the next required step in place and keep the
+            # submitted prompt as a draft; never send it implicitly after setup.
+            explanation = preflight_route.explanation
+            if "No models are cached" in explanation:
+                try:
+                    accounts = list_provider_accounts(org_name=self.state.active_org)
+                except Exception:
+                    accounts = []
+                if accounts and prompt_confirm(
+                    "No model catalog is loaded yet. Sync models from your configured provider now?",
+                    default=True,
+                ):
+                    synced = 0
+                    for account in accounts:
+                        try:
+                            models = sync_models_for_account(account.name)
+                            synced += len(models)
+                            self.console.print(
+                                f"[green]✓ Loaded {len(models)} models from {account.name}[/green]"
+                            )
+                        except Exception as sync_exc:
+                            self.console.print(
+                                f"[yellow]Could not sync {account.name}:[/yellow] {sync_exc}"
+                            )
+                    if synced:
+                        self.console.print(
+                            "\n[green]Setup step complete.[/green] Your request is still here; press Enter to send it.\n"
+                        )
+                    else:
+                        self.console.print(
+                            "\n[yellow]No models were loaded. Check the provider account and credential, then try /models sync.[/yellow]\n"
+                        )
+                    self.state.draft = original_prompt
+                    return
             self.console.print(
-                f"\n[bold red]No compatible model route:[/bold red] {preflight_route.explanation}\n"
+                f"\n[bold red]No compatible model route:[/bold red] {explanation}\n"
+                "[dim]Next steps: /org switch · /provider add · /key add · /models sync[/dim]\n"
             )
             self.state.draft = original_prompt
             return
@@ -1213,6 +1282,13 @@ class Workspace:
         constraints.required_provider = preflight_route.selected_provider
         model_target = f"{preflight_route.selected_provider}/{preflight_route.selected_model_id}"
         locality_str = "local model (no provider network transmission)" if is_local else "remote model"
+        route_approved = is_local or has_remote_route_approval(
+            self.state.active_org,
+            str(Path.cwd().resolve()),
+            preflight_route.selected_provider,
+            preflight_route.selected_account_name or "",
+            preflight_route.selected_model_id,
+        )
         self.console.print(
             f"\n[dim]Preflight: org: [bold cyan]{self.state.active_org}[/bold cyan] · "
             f"route mode: [dim]{self.state.route_mode}[/dim] · selected: [dim]{model_target}[/dim] "
@@ -1298,13 +1374,13 @@ class Workspace:
                     Text("Original media bytes"),
                 )
             self.console.print(history_preview)
-        if not is_local:
+        if not is_local and not route_approved:
             self.console.print(
                 "[yellow]Notice: This request may use a remote model. Attached inputs, retained session context "
                 "(including approved command output), and project files read by the agent may be transmitted to that provider.[/yellow]"
             )
 
-        if confirm or not is_local:
+        if not is_local and not route_approved:
             try:
                 attached_names = ", ".join(item.path.as_posix() for item in attachments)
                 prior_context_count = max(len(prior_attachments), len(prior_media))
@@ -1319,15 +1395,13 @@ class Workspace:
                     else f"any project files the agent reads{prior_scope}"
                 )
                 confirmation = (
-                    f"Send this task, {context_scope}, to {model_target} through account "
-                    f"'{preflight_route.selected_account_name}' under organization '{self.state.active_org}'?"
-                    if not is_local
-                    else f"Run this task and its attachments with local model {model_target} "
-                    f"under organization '{self.state.active_org}'?"
+                    f"Allow prompts and {context_scope} to be sent to {model_target} through account "
+                    f"'{preflight_route.selected_account_name}' under organization '{self.state.active_org}' "
+                    "for this project? This choice is remembered for future prompts on this route."
                 )
                 proceed = prompt_confirm(
                     confirmation,
-                    default=is_local,
+                    default=False,
                 )
             except UserCancelledOperation:
                 proceed = False
@@ -1337,6 +1411,16 @@ class Workspace:
                 self.state.draft = original_prompt
                 self.state.execution_state = "READY"
                 return
+            try:
+                approve_remote_route(
+                    self.state.active_org,
+                    str(Path.cwd().resolve()),
+                    preflight_route.selected_provider,
+                    preflight_route.selected_account_name or "",
+                    preflight_route.selected_model_id,
+                )
+            except OSError as exc:
+                self.console.print(f"[yellow]This turn is approved, but BRAHMASTRA could not save the route approval: {exc}[/yellow]")
 
         # Recheck immediately before dispatch: route preflight and consent are
         # scoped to the organization captured for this turn.
@@ -1477,11 +1561,11 @@ class Workspace:
                 else "READY"
             )
 
-            # Truthful cost reporting: current backend records cost_micro_usd=0
-            cost_micro = getattr(response.usage, "cost_micro_usd", None)
+            # Show provider-reported cost at micro-USD precision; keep unknown distinct from free.
+            cost_micro = response.usage.cost_micro_usd
             cost_str = (
-                f"${cost_micro / 1_000_000:.4f}"
-                if (cost_micro and cost_micro > 0)
+                f"${cost_micro / 1_000_000:.6f}"
+                if cost_micro is not None
                 else "not reported"
             )
 
@@ -1635,11 +1719,34 @@ class Workspace:
             if self.state.rendered_turns and self.state.rendered_turns[-1] is user_turn:
                 self.state.rendered_turns.pop()
 
+            # Keep failed, already-submitted turns in session context. Otherwise
+            # the next prompt cannot refer to what just happened (for example,
+            # an OpenRouter credit-limit failure), even though the user saw it.
+            error_summary = str(exc).strip()[:1_000]
+            self.state.in_memory_messages.extend((
+                user_msg,
+                ChatMessage(
+                    role="assistant",
+                    content=f"The previous request did not complete. Error: {error_summary}",
+                ),
+            ))
+
             self.state.execution_state = "FAILED"
             self.console.print(f"\n[bold red]Execution Error:[/bold red] {exc}\n")
 
             err_text = str(exc).lower()
-            if "no eligible route" in err_text or "routing" in err_text:
+            if "http 402" in err_text or "insufficient credits" in err_text:
+                if "in-flight" in err_text:
+                    self.console.print(
+                        "  [yellow]OpenRouter is still settling other requests. Wait briefly, then retry; "
+                        "your prompt and this failure are kept in the conversation.[/yellow]\n"
+                    )
+                else:
+                    self.console.print(
+                        "  [yellow]OpenRouter could not reserve enough credits for this request. "
+                        "Try a smaller response limit or add credits; your prompt is preserved.[/yellow]\n"
+                    )
+            elif "no eligible route" in err_text or "routing" in err_text:
                 self.console.print("  [yellow]Next steps: Try [bold cyan]/models sync[/bold cyan] to refresh catalogs or [bold cyan]/provider test[/bold cyan] to verify endpoints.[/yellow]\n")
             elif "org" in err_text:
                 self.console.print("  [yellow]Next steps: Try [bold cyan]/org switch[/bold cyan] or [bold cyan]/org add[/bold cyan] to configure a workspace profile.[/yellow]\n")
@@ -1999,6 +2106,6 @@ class Workspace:
                 continue
 
             # Normal conversation prompt
-            self.handle_prompt_turn(cleaned_input, confirm=True)
+            self.handle_prompt_turn(cleaned_input)
 
         self.console.print("[dim]Goodbye from BRAHMASTRA AI.[/dim]\n")

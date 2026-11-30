@@ -11,6 +11,7 @@ import httpcore
 import httpx
 
 from brahmastra.domain.providers.interface import ProviderInterface
+from brahmastra.domain.providers.interface import EmbeddingProviderInterface
 from brahmastra.domain.providers.models import (
     GenerationRequest,
     GenerationResponse,
@@ -24,6 +25,8 @@ from brahmastra.domain.providers.models import (
     TextContentPart,
     ToolCall,
     HealthStatus,
+    EmbeddingRequest,
+    EmbeddingResponse,
 )
 from brahmastra.domain.providers.exceptions import (
     ProviderUnavailableError,
@@ -226,7 +229,7 @@ class SSRFProtectingTransport(httpx.HTTPTransport):
         )
 
 
-class OllamaAdapter(ProviderInterface):
+class OllamaAdapter(ProviderInterface, EmbeddingProviderInterface):
     """
     Adapter for local or explicitly configured remote Ollama runtimes.
     Secured against SSRF and DNS rebinding via connection-time IP validation and socket pinning.
@@ -523,6 +526,65 @@ class OllamaAdapter(ProviderInterface):
                     )
                 )
             return models
+        except Exception as exc:
+            self._handle_http_error(exc)
+            raise
+
+    def list_embedding_models(self, secret: Optional[str] = None) -> List[ModelInfo]:
+        """Return only locally installed models Ollama declares embedding capable."""
+        try:
+            with self._get_client(timeout=10.0) as client:
+                response = client.get(f"{self.endpoint}/api/tags")
+                response.raise_for_status()
+                catalog = response.json().get("models", [])
+            models = []
+            with self._get_client(timeout=10.0) as client:
+                for item in catalog:
+                    model_id = item.get("name")
+                    if not model_id:
+                        continue
+                    try:
+                        show = client.post(f"{self.endpoint}/api/show", json={"model": model_id})
+                        show.raise_for_status()
+                        capabilities = {str(value).lower() for value in show.json().get("capabilities", [])}
+                    except httpx.HTTPStatusError as exc:
+                        if exc.response.status_code == 404:
+                            continue
+                        raise
+                    if "embedding" not in capabilities and "embeddings" not in capabilities:
+                        continue
+                    details = item.get("details") or {}
+                    models.append(ModelInfo(
+                        id=model_id,
+                        name=f"{model_id} ({details.get('parameter_size', 'local')})",
+                        provider="ollama",
+                        capabilities=[ModelCapability.EMBEDDING],
+                        is_local=self.is_declared_local,
+                        description="Locally installed Ollama embedding model",
+                    ))
+            return models
+        except Exception as exc:
+            self._handle_http_error(exc)
+            raise
+
+    def embed(self, request: EmbeddingRequest, secret: Optional[str] = None) -> EmbeddingResponse:
+        """Call Ollama's batch /api/embed endpoint."""
+        payload = {"model": request.model, "input": request.inputs}
+        if request.dimensions is not None:
+            payload["dimensions"] = request.dimensions
+        try:
+            with self._get_client(timeout=max(30.0, self.timeout)) as client:
+                response = client.post(f"{self.endpoint}/api/embed", json=payload)
+                response.raise_for_status()
+            data = response.json()
+            vectors = data.get("embeddings", [])
+            if len(vectors) != len(request.inputs):
+                raise ValueError("Ollama returned an incomplete embedding response.")
+            return EmbeddingResponse(
+                model=data.get("model") or request.model,
+                embeddings=vectors,
+                prompt_tokens=data.get("prompt_eval_count", 0),
+            )
         except Exception as exc:
             self._handle_http_error(exc)
             raise

@@ -203,6 +203,27 @@ COMMAND_REGISTRY: List[PaletteItem] = [
         tag="CONFIRM",
         aliases=["models-sync", "sync-models"],
     ),
+    PaletteItem(
+        name="/embeddings models",
+        description="Discover models that explicitly support text embeddings",
+        category="WORKSPACE",
+        tag="READ-ONLY",
+        aliases=["embedding-models"],
+    ),
+    PaletteItem(
+        name="/embeddings index",
+        description="Build a local semantic index of safe, readable project documents",
+        category="WORKSPACE",
+        tag="CONFIRM",
+        aliases=["embedding-index", "index-project"],
+    ),
+    PaletteItem(
+        name="/embeddings search",
+        description="Search indexed project content by meaning",
+        category="WORKSPACE",
+        tag="READ-ONLY",
+        aliases=["semantic-search"],
+    ),
     # Security / Data
     PaletteItem(
         name="/key",
@@ -325,6 +346,13 @@ COMMAND_REGISTRY: List[PaletteItem] = [
         category="HELP",
         tag="CONFIRM",
         aliases=["new", "clear", "reset"],
+    ),
+    PaletteItem(
+        name="/privacy reset",
+        description="Forget remembered remote-send approvals and ask again next time",
+        category="HELP",
+        tag="PRIVACY",
+        aliases=["reset-remote-consent", "forget-remote-approvals"],
     ),
     PaletteItem(
         name="/exit",

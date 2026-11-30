@@ -131,6 +131,29 @@ class CachedModelModel(Base):
     )
 
 
+class EmbeddingChunkModel(Base):
+    """Local semantic index entries, isolated by organization and workspace."""
+    __tablename__ = "embedding_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    organization: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    workspace: Mapped[str] = mapped_column(String(1024), nullable=False, index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("provider_accounts.id", ondelete="CASCADE"), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    source_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    vector_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "organization", "workspace", "account_id", "model_id", "source_path", "chunk_index",
+            name="uq_embedding_chunk_scope",
+        ),
+    )
+
+
 class UsageRecordModel(Base):
     """
     Request-level usage accounting attributed to organization, account, and model.

@@ -15,6 +15,7 @@ class LogSanitizer(logging.Filter):
 
     PATTERNS: Dict[str, str] = {
         "openai_proj": r"\bsk-proj-[a-zA-Z0-9_\-]{20,160}\b",
+        "openrouter": r"\bsk-or-v1-[a-zA-Z0-9_\-]{20,160}\b",
         "openai_std": r"\bsk-[a-zA-Z0-9]{20,48}\b",
         "anthropic": r"\bsk-ant-(?:api03|admin01)?-[a-zA-Z0-9_\-]{20,120}\b",
         "google": r"\bAIza[0-9A-Za-z\-_]{30,45}\b",

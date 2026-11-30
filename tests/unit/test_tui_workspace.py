@@ -36,6 +36,24 @@ def _local_route_fakes():
     return decision, model
 
 
+def _remote_route_fakes():
+    decision = RouteDecision(
+        selected_model_id="openai/gpt-4.1-mini",
+        selected_provider="openrouter",
+        selected_account_name="openrouter-personal",
+        explanation="Remote route selected",
+        candidates_evaluated=[],
+    )
+    model = ModelInfo(
+        id=decision.selected_model_id,
+        name="GPT mini",
+        provider="openrouter",
+        capabilities=[ModelCapability.CHAT, ModelCapability.FUNCTION_CALLING],
+        is_local=False,
+    )
+    return decision, model
+
+
 def test_truncate_path_left():
     """Path truncation preserves rightmost components with leading ellipsis."""
     short_p = "~/work"
@@ -124,7 +142,12 @@ def test_workspace_prompt_turn_successful_execution():
         mock_resp = GenerationResponse(
             content="The model was chosen based on local priority.",
             model="qwen2.5-coder:latest",
-            usage=GenerationUsage(prompt_tokens=100, completion_tokens=50, total_tokens=150),
+            usage=GenerationUsage(
+                prompt_tokens=100,
+                completion_tokens=50,
+                total_tokens=150,
+                cost_micro_usd=1234,
+            ),
         )
         mock_dec, model = _local_route_fakes()
         agent_result = AgentRunResult(
@@ -152,7 +175,7 @@ def test_workspace_prompt_turn_successful_execution():
             assert "Why was local model chosen?" in output
             assert "BRAHMASTRA" in output
             assert "150 tokens" in output
-            assert "cost: not reported" in output
+            assert "cost: $0.001234" in output
 
 
 def test_workspace_prompt_turn_no_active_org():
@@ -170,6 +193,36 @@ def test_workspace_prompt_turn_no_active_org():
             assert "/org switch" in output
 
 
+def test_missing_model_catalog_offers_sync_and_preserves_prompt():
+    """First use offers catalog sync in place without silently sending the draft."""
+    test_console = Console(record=True, width=120)
+    decision = RouteDecision(
+        explanation="No models are cached in SQLite for organization 'research'.",
+    )
+    accounts = [mock.Mock(name="openrouter-personal")]
+    accounts[0].name = "openrouter-personal"
+    synced_models = [mock.sentinel.model]
+
+    with mock.patch("brahmastra.tui.workspace.get_active_org_name", return_value="research"):
+        ws = Workspace(console_instance=test_console)
+        with mock.patch("brahmastra.tui.workspace.resolve_route", return_value=decision), \
+             mock.patch("brahmastra.tui.workspace.list_provider_accounts", return_value=accounts), \
+             mock.patch("brahmastra.tui.workspace.prompt_confirm", return_value=True) as confirm, \
+             mock.patch("brahmastra.tui.workspace.sync_models_for_account", return_value=synced_models) as sync, \
+             mock.patch("brahmastra.tui.workspace.run_project_agent") as agent:
+            ws.handle_prompt_turn("hello")
+
+    sync.assert_called_once_with("openrouter-personal")
+    confirm.assert_called_once_with(
+        "No model catalog is loaded yet. Sync models from your configured provider now?",
+        default=True,
+    )
+    agent.assert_not_called()
+    assert ws.state.draft == "hello"
+    output = test_console.export_text()
+    assert "press Enter to send it" in output
+
+
 def test_workspace_prompt_turn_error_preserves_draft():
     """When execution fails, draft is preserved and status is set to FAILED."""
     test_console = Console(record=True, width=100)
@@ -183,7 +236,11 @@ def test_workspace_prompt_turn_error_preserves_draft():
             ws.handle_prompt_turn("Failing prompt instructions")
             assert ws.state.execution_state == "FAILED"
             assert ws.state.draft == "Failing prompt instructions"
-            assert len(ws.state.in_memory_messages) == 0
+            assert len(ws.state.in_memory_messages) == 2
+            assert ws.state.in_memory_messages[0].role == "user"
+            assert ws.state.in_memory_messages[0].content == "Failing prompt instructions"
+            assert ws.state.in_memory_messages[1].role == "assistant"
+            assert "Provider unreachable" in ws.state.in_memory_messages[1].content
 
             output = test_console.export_text()
             assert "Execution Error" in output
@@ -296,8 +353,8 @@ def test_workspace_route_mode_toggle():
     assert ws.state.require_local is False
 
 
-def test_workspace_prompt_turn_with_confirmation_cancelled():
-    """When confirmation is cancelled, draft is preserved and no request is dispatched."""
+def test_workspace_prompt_turn_sends_local_route_without_confirmation():
+    """Enter sends local requests directly; confirmation is reserved for remote data transfer."""
     test_console = Console(record=True, width=100)
     with mock.patch("brahmastra.tui.workspace.get_active_org_name", return_value="research"):
         ws = Workspace(console_instance=test_console)
@@ -305,12 +362,32 @@ def test_workspace_prompt_turn_with_confirmation_cancelled():
         decision, model = _local_route_fakes()
         with mock.patch("brahmastra.tui.workspace.resolve_route", return_value=decision), \
              mock.patch("brahmastra.tui.workspace.get_cached_models", return_value=[model]), \
-             mock.patch("brahmastra.tui.workspace.prompt_confirm", return_value=False), \
-             mock.patch("brahmastra.tui.workspace.run_project_agent") as mock_agent:
-            ws.handle_prompt_turn("Cancelled prompt text", confirm=True)
-            mock_agent.assert_not_called()
-            assert ws.state.draft == "Cancelled prompt text"
-            assert len(ws.state.rendered_turns) == 0
+             mock.patch("brahmastra.tui.workspace.prompt_confirm", side_effect=AssertionError("unexpected prompt")) as confirm, \
+             mock.patch("brahmastra.tui.workspace.run_project_agent", side_effect=RuntimeError("test provider response")) as mock_agent:
+            ws.handle_prompt_turn("Cancelled prompt text")
+            mock_agent.assert_called_once()
+            confirm.assert_not_called()
+
+
+def test_remote_route_consent_is_remembered_for_later_prompts():
+    """The first remote turn asks once, then Enter dispatches directly on that route."""
+    test_console = Console(record=True, width=120)
+    with mock.patch("brahmastra.tui.workspace.get_active_org_name", return_value="research"):
+        ws = Workspace(console_instance=test_console)
+        decision, model = _remote_route_fakes()
+        with mock.patch("brahmastra.tui.workspace.resolve_route", return_value=decision), \
+             mock.patch("brahmastra.tui.workspace.get_cached_models", return_value=[model]), \
+             mock.patch("brahmastra.tui.workspace.has_remote_route_approval", side_effect=[False, True]), \
+             mock.patch("brahmastra.tui.workspace.approve_remote_route") as remember, \
+             mock.patch("brahmastra.tui.workspace.prompt_confirm", return_value=True) as confirm, \
+             mock.patch("brahmastra.tui.workspace.run_project_agent", side_effect=RuntimeError("test provider response")) as agent:
+            ws.handle_prompt_turn("first prompt")
+            ws.handle_prompt_turn("second prompt")
+
+    confirm.assert_called_once()
+    assert "remembered for future prompts" in confirm.call_args.args[0]
+    remember.assert_called_once()
+    assert agent.call_count == 2
 
 
 def test_workspace_prompt_turn_error_removes_ghost_turn():
@@ -328,6 +405,54 @@ def test_workspace_prompt_turn_error_removes_ghost_turn():
             assert ws.state.draft == "Prompt that encounters routing error"
             output = test_console.export_text()
             assert "/models sync" in output
+
+
+def test_workspace_openrouter_inflight_limit_keeps_error_in_context():
+    """A failed turn can be discussed later and explains how to recover from 402."""
+    test_console = Console(record=True, width=120)
+    error = RuntimeError(
+        "OpenRouter error (HTTP 402): Retry after in-flight requests settle."
+    )
+    with mock.patch("brahmastra.tui.workspace.get_active_org_name", return_value="research"):
+        ws = Workspace(console_instance=test_console)
+        decision, model = _local_route_fakes()
+        with mock.patch("brahmastra.tui.workspace.resolve_route", return_value=decision), \
+             mock.patch("brahmastra.tui.workspace.get_cached_models", return_value=[model]), \
+             mock.patch("brahmastra.tui.workspace.prompt_confirm", return_value=True), \
+             mock.patch("brahmastra.tui.workspace.run_project_agent", side_effect=error):
+            ws.handle_prompt_turn("analyze this project")
+
+    assert len(ws.state.in_memory_messages) == 2
+    assert ws.state.in_memory_messages[0].content == "analyze this project"
+    assert "HTTP 402" in ws.state.in_memory_messages[1].content
+    assert "Wait briefly" in test_console.export_text()
+
+
+def test_followup_request_receives_previous_failed_turn_context():
+    """The next model call can refer to a failed turn from the same session."""
+    test_console = Console(record=True, width=120)
+    with mock.patch("brahmastra.tui.workspace.get_active_org_name", return_value="research"):
+        ws = Workspace(console_instance=test_console)
+        decision, model = _local_route_fakes()
+        success = AgentRunResult(
+            response=GenerationResponse(content="Yes, the previous turn hit a limit.", model=model.id),
+            decision=decision,
+            conversation_messages=[ChatMessage(role="user", content="Did that hit a limit?")],
+        )
+        with mock.patch("brahmastra.tui.workspace.resolve_route", return_value=decision), \
+             mock.patch("brahmastra.tui.workspace.get_cached_models", return_value=[model]), \
+             mock.patch(
+                 "brahmastra.tui.workspace.run_project_agent",
+                 side_effect=[RuntimeError("OpenRouter error (HTTP 402): in-flight requests."), success],
+             ) as run_agent:
+            ws.handle_prompt_turn("analyze this project")
+            ws.handle_prompt_turn("Did that hit a limit?")
+
+    followup_messages = run_agent.call_args_list[1].args[1]
+    assert [message.role for message in followup_messages] == ["user", "assistant", "user"]
+    assert followup_messages[0].content == "analyze this project"
+    assert "HTTP 402" in followup_messages[1].content
+    assert followup_messages[2].content == "Did that hit a limit?"
 
 
 def test_workspace_direct_subcommand_dispatch():

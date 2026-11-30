@@ -19,6 +19,16 @@ def test_log_sanitizer_masks_openai_key():
     assert "sk-p...[REDACTED_OPENAI_PROJ]...wxyz" in cleaned
 
 
+def test_log_sanitizer_masks_openrouter_key():
+    """OpenRouter keys are scrubbed before provider errors or logs are shown."""
+    sanitizer = LogSanitizer()
+    fake_key = "sk-or-v1-" + "a1b2c3d4" * 8
+    cleaned = sanitizer.sanitize(f"Invalid API key: {fake_key}")
+
+    assert fake_key not in cleaned
+    assert "[REDACTED_OPENROUTER]" in cleaned
+
+
 def test_log_sanitizer_masks_google_key():
     """Verify Google API key is masked."""
     sanitizer = LogSanitizer()

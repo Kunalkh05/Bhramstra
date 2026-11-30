@@ -521,6 +521,8 @@ def run_project_agent(
     tool_calls_used = 0
     prompt_tokens = 0
     completion_tokens = 0
+    cost_micro_usd = 0
+    cost_was_reported = False
     history_start = 1 if conversation and conversation[0].role == "system" else 0
     for step in range(1, max_steps + 1):
         emit_progress("model_request", step=step, max_steps=max_steps)
@@ -540,6 +542,9 @@ def run_project_agent(
         last_decision = decision
         prompt_tokens += response.usage.prompt_tokens
         completion_tokens += response.usage.completion_tokens
+        if response.usage.cost_micro_usd is not None:
+            cost_micro_usd += response.usage.cost_micro_usd
+            cost_was_reported = True
         if not active_constraints.required_model_id:
             active_constraints.required_model_id = decision.selected_model_id
             active_constraints.required_provider = decision.selected_provider
@@ -586,6 +591,7 @@ def run_project_agent(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=prompt_tokens + completion_tokens,
+                cost_micro_usd=cost_micro_usd if cost_was_reported else None,
             ),
         ),
         decision=last_decision,

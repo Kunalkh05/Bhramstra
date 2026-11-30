@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a0a3e;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#0d1b3e;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="astraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#ffd700;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#ff8c00;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#ffd700;stop-opacity:0.3" />
+      <stop offset="50%" style="stop-color:#ffd700;stop-opacity:0.8" />
+      <stop offset="100%" style="stop-color:#ffd700;stop-opacity:0.3" />
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="softGlow">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background circle -->
+  <circle cx="200" cy="200" r="195" fill="url(#bgGrad)" stroke="url(#ringGrad)" stroke-width="3"/>
+
+  <!-- Outer ring -->
+  <circle cx="200" cy="200" r="180" fill="none" stroke="url(#ringGrad)" stroke-width="1.5" stroke-dasharray="8,6" opacity="0.6"/>
+
+  <!-- Inner ring -->
+  <circle cx="200" cy="200" r="140" fill="none" stroke="url(#ringGrad)" stroke-width="1" opacity="0.4"/>
+
+  <!-- Central astra / energy bolt icon -->
+  <g filter="url(#glow)" transform="translate(200,185)">
+    <!-- Main bolt shape -->
+    <polygon points="0,-65 -15,-20 -5,-20 -25,45 -10,45 -30,80 10,30 0,30 20,-20 10,-20 0,-65"
+             fill="url(#astraGrad)" stroke="#ffaa00" stroke-width="1"/>
+    <!-- Core energy line -->
+    <line x1="0" y1="-40" x2="0" y2="50" stroke="#fff8dc" stroke-width="1.5" opacity="0.7"/>
+  </g>
+
+  <!-- Small orbiting dots -->
+  <circle cx="200" cy="60" r="3" fill="#ffd700" opacity="0.8" filter="url(#softGlow)"/>
+  <circle cx="290" cy="120" r="2.5" fill="#ffd700" opacity="0.6" filter="url(#softGlow)"/>
+  <circle cx="310" cy="250" r="2" fill="#ffd700" opacity="0.5" filter="url(#softGlow)"/>
+  <circle cx="120" cy="310" r="2.5" fill="#ffd700" opacity="0.6" filter="url(#softGlow)"/>
+  <circle cx="80" cy="150" r="2" fill="#ffd700" opacity="0.5" filter="url(#softGlow)"/>
+
+  <!-- Text: BRAHMASTRA -->
+  <text x="200" y="310" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="38" font-weight="800" letter-spacing="6" fill="#ffd700" filter="url(#softGlow)">
+    BRAHMASTRA
+  </text>
+
+  <!-- Subtitle -->
+  <text x="200" y="345" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+        font-size="13" font-weight="300" letter-spacing="8" fill="#a0b0d0" opacity="0.9">
+    AI AGENT HARNESS
+  </text>
+
+  <!-- Small decorative line under title -->
+  <line x1="120" y1="325" x2="280" y2="325" stroke="url(#ringGrad)" stroke-width="1" opacity="0.5"/>
+</svg>

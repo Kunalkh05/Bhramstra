@@ -45,7 +45,7 @@ def test_cross_tenant_credential_rotation_blocked(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         vault=vault,
         engine=engine,
     )
@@ -66,7 +66,7 @@ def test_cross_tenant_credential_rotation_blocked(isolated_db_and_vault):
 
     # Verify Org A's secret remains intact and unchanged
     secret = vault.get_secret("brahmastra:openrouter", "alpha-acc:prod-key")
-    assert secret == "alpha-secret-12345"
+    assert secret == "sk-or-v1-alpha-secret-12345"
 
 
 def test_cross_tenant_credential_revocation_blocked(isolated_db_and_vault):
@@ -81,7 +81,7 @@ def test_cross_tenant_credential_revocation_blocked(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         vault=vault,
         engine=engine,
     )
@@ -111,7 +111,7 @@ def test_cross_tenant_credential_removal_blocked(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         vault=vault,
         engine=engine,
     )
@@ -142,7 +142,7 @@ def test_cross_tenant_credential_verification_blocked(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         vault=vault,
         engine=engine,
     )
@@ -197,7 +197,7 @@ def test_unscoped_caller_cannot_rotate_org_credential(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         org_name="org-alpha",
         vault=vault,
         engine=engine,
@@ -227,7 +227,7 @@ def test_unscoped_caller_cannot_revoke_org_credential(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         org_name="org-alpha",
         vault=vault,
         engine=engine,
@@ -254,7 +254,7 @@ def test_unscoped_caller_cannot_remove_org_credential(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         org_name="org-alpha",
         vault=vault,
         engine=engine,
@@ -282,7 +282,7 @@ def test_unscoped_caller_cannot_verify_org_credential(isolated_db_and_vault):
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         org_name="org-alpha",
         vault=vault,
         engine=engine,
@@ -332,7 +332,7 @@ def test_unscoped_list_credentials_does_not_leak_org_credentials(isolated_db_and
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="alpha-secret-12345"),
+        CredentialCreate(account_name="alpha-acc", label="prod-key", secret="sk-or-v1-alpha-secret-12345"),
         org_name="org-alpha",
         vault=vault,
         engine=engine,
@@ -348,7 +348,7 @@ def test_unscoped_list_credentials_does_not_leak_org_credentials(isolated_db_and
         engine=engine,
     )
     add_credential(
-        CredentialCreate(account_name="global-acc", label="local-key", secret="local-secret-999"),
+        CredentialCreate(account_name="global-acc", label="local-key", secret="sk-or-v1-local-secret-999"),
         vault=vault,
         engine=engine,
     )
@@ -369,7 +369,7 @@ def test_unassigned_local_test_account_permitted_unscoped(isolated_db_and_vault)
         engine=engine,
     )
     cred = add_credential(
-        CredentialCreate(account_name="dev-acc", label="dev-key", secret="dev-secret-000"),
+        CredentialCreate(account_name="dev-acc", label="dev-key", secret="sk-or-v1-dev-secret-000"),
         vault=vault,
         engine=engine,
     )
@@ -378,7 +378,7 @@ def test_unassigned_local_test_account_permitted_unscoped(isolated_db_and_vault)
     rotated = rotate_credential(
         label="dev-key",
         account_name="dev-acc",
-        new_secret="new-dev-secret",
+        new_secret="sk-or-v1-new-dev-secret",
         vault=vault,
         engine=engine,
     )

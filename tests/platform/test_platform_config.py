@@ -13,6 +13,9 @@ from brahmastra.infrastructure.config import (
     get_user_data_dir,
     set_active_org_name,
     get_active_org_name,
+    has_remote_route_approval,
+    approve_remote_route,
+    clear_remote_route_approvals,
 )
 
 
@@ -97,6 +100,19 @@ def test_storage_dir_with_spaces_and_unicode(tmp_path, monkeypatch):
 
     set_active_org_name("unicode-org-⚡")
     assert get_active_org_name() == "unicode-org-⚡"
+
+
+def test_remote_route_approval_is_scoped_and_resettable(tmp_path, monkeypatch):
+    """Remembered approvals apply only to the approved org/project/account/model route."""
+    monkeypatch.setenv("BRAHMASTRA_HOME", str(tmp_path))
+    route = ("personal", str(tmp_path / "project"), "openrouter", "openrouter-personal", "openai/model")
+    assert not has_remote_route_approval(*route)
+    approve_remote_route(*route)
+    assert has_remote_route_approval(*route)
+    assert not has_remote_route_approval("company", *route[1:])
+    assert not has_remote_route_approval(*route[:4], "different-model")
+    clear_remote_route_approvals()
+    assert not has_remote_route_approval(*route)
 
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="POSIX file permission test")

@@ -9,7 +9,23 @@ from brahmastra.domain.providers.models import (
     GenerationResponse,
     ModelInfo,
     HealthStatus,
+    EmbeddingRequest,
+    EmbeddingResponse,
 )
+
+
+class EmbeddingProviderInterface(ABC):
+    """Optional capability: providers implement this only when they support embeddings."""
+
+    @abstractmethod
+    def embed(self, request: EmbeddingRequest, secret: Optional[str] = None) -> EmbeddingResponse:
+        """Embed text inputs with an embedding-capable model."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_embedding_models(self, secret: Optional[str] = None) -> List[ModelInfo]:
+        """List models the provider explicitly advertises for embeddings."""
+        raise NotImplementedError
 
 
 class ProviderInterface(ABC):

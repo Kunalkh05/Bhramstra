@@ -6,7 +6,7 @@ import pytest
 import respx
 import httpx
 from brahmastra.infrastructure.providers.ollama import OllamaAdapter
-from brahmastra.domain.providers.models import GenerationRequest, ChatMessage
+from brahmastra.domain.providers.models import GenerationRequest, ChatMessage, EmbeddingRequest, ModelCapability
 from brahmastra.domain.providers.exceptions import (
     ProviderUnavailableError,
     InvalidRequestError,
@@ -67,6 +67,33 @@ def test_ollama_list_models():
     assert llama.is_local is True
     assert llama.provider == "ollama"
     assert "8.0B" in llama.name
+
+
+@respx.mock
+def test_ollama_embedding_catalog_and_batch_request():
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": [
+        {"name": "nomic-embed-text:latest", "details": {"parameter_size": "137M"}},
+        {"name": "llama3:latest", "details": {"parameter_size": "8B"}},
+    ]})
+    respx.post("http://localhost:11434/api/show", json={"model": "nomic-embed-text:latest"}).respond(
+        json={"capabilities": ["embedding"]}
+    )
+    respx.post("http://localhost:11434/api/show", json={"model": "llama3:latest"}).respond(
+        json={"capabilities": ["completion"]}
+    )
+    route = respx.post("http://localhost:11434/api/embed").respond(json={
+        "model": "nomic-embed-text:latest", "embeddings": [[0.1, 0.2], [0.3, 0.4]], "prompt_eval_count": 5,
+    })
+    adapter = OllamaAdapter()
+    models = adapter.list_embedding_models()
+    assert [model.id for model in models] == ["nomic-embed-text:latest"]
+    assert ModelCapability.EMBEDDING in models[0].capabilities
+    response = adapter.embed(EmbeddingRequest(
+        model=models[0].id, inputs=["alpha", "beta"]
+    ))
+    assert response.embeddings == [[0.1, 0.2], [0.3, 0.4]]
+    assert response.prompt_tokens == 5
+    assert len(route.calls) == 1
 
 
 @respx.mock

@@ -136,3 +136,28 @@ def test_credential_lifecycle_and_vault_storage(test_setup):
     # Listing should now be empty
     creds = list_credentials(account_name="test-acc", engine=engine)
     assert len(creds) == 0
+
+
+def test_openrouter_rejects_credential_for_another_provider(test_setup):
+    """Catch a visibly wrong provider token at entry instead of on first prompt."""
+    engine = test_setup["engine"]
+    vault = test_setup["vault"]
+    register_provider_account(
+        ProviderAccountCreate(name="openrouter-account", provider_type="openrouter"),
+        engine=engine,
+    )
+
+    with pytest.raises(ValueError, match="OpenRouter keys start with 'sk-or-v1-'" ):
+        add_credential(
+            CredentialCreate(
+                account_name="openrouter-account",
+                label="primary",
+                secret="fm_wrong-provider-token",
+            ),
+            vault=vault,
+            engine=engine,
+        )
+
+    assert not vault.has_secret(
+        "brahmastra:openrouter", "openrouter-account:primary"
+    )

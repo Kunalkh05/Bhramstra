@@ -4,6 +4,7 @@ Cross-platform support for macOS, Linux, and Windows with secure permissions.
 """
 
 import json
+import hashlib
 import os
 import platform
 from pathlib import Path
@@ -110,5 +111,57 @@ def set_active_org_name(name: Optional[str]) -> None:
         except Exception:
             data = {}
     data["active_organization"] = name
+    state_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    secure_posix_permissions(state_file, is_dir=False)
+
+
+def _read_state() -> dict:
+    try:
+        return json.loads(get_state_file_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _remote_route_key(org_name: str, workspace: str, provider: str, account: str, model: str) -> str:
+    """Hash the route scope so local state stores no prompt or project content."""
+    scope = json.dumps(
+        [org_name, str(Path(workspace).resolve()), provider.lower(), account, model],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(scope.encode("utf-8")).hexdigest()
+
+
+def has_remote_route_approval(
+    org_name: str, workspace: str, provider: str, account: str, model: str,
+) -> bool:
+    """Whether this exact remote route was approved for future sends."""
+    key = _remote_route_key(org_name, workspace, provider, account, model)
+    approvals = _read_state().get("remote_route_approvals", [])
+    return key in approvals if isinstance(approvals, list) else False
+
+
+def approve_remote_route(
+    org_name: str, workspace: str, provider: str, account: str, model: str,
+) -> None:
+    """Remember a user's remote-send decision for one org/project/model route."""
+    state_file = get_state_file_path()
+    data = _read_state()
+    approvals = data.get("remote_route_approvals", [])
+    if not isinstance(approvals, list):
+        approvals = []
+    key = _remote_route_key(org_name, workspace, provider, account, model)
+    if key not in approvals:
+        approvals.append(key)
+    data["remote_route_approvals"] = approvals
+    state_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    secure_posix_permissions(state_file, is_dir=False)
+
+
+def clear_remote_route_approvals() -> None:
+    """Forget saved remote-send approvals; the next remote turn asks again."""
+    state_file = get_state_file_path()
+    data = _read_state()
+    data.pop("remote_route_approvals", None)
     state_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
     secure_posix_permissions(state_file, is_dir=False)

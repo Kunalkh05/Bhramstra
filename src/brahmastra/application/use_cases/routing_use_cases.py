@@ -17,6 +17,7 @@ from brahmastra.domain.observability.models import UsageRecordCreate
 from brahmastra.application.use_cases.credential_use_cases import (
     list_provider_accounts,
     list_credentials,
+    validate_provider_secret,
 )
 from brahmastra.application.use_cases.model_registry_use_cases import get_cached_models
 from brahmastra.application.use_cases.usage_use_cases import record_usage
@@ -97,7 +98,13 @@ def execute_routed_request(
     if not target_acc:
         raise ValueError(f"Selected account '{decision.selected_account_name}' is not accessible.")
 
-    creds = list_credentials(account_name=target_acc.name, engine=engine)
+    # Pass the resolved tenant explicitly. Depending on ambient CLI configuration
+    # here could hide an assigned credential and send a cloud request unauthenticated.
+    creds = list_credentials(
+        account_name=target_acc.name,
+        org_name=org_name,
+        engine=engine,
+    )
     active_creds = [c for c in creds if c.status.value == "ACTIVE"]
 
     secret = None
@@ -106,6 +113,14 @@ def execute_routed_request(
         service_name = f"brahmastra:{target_acc.provider_type}"
         account_slot = f"{target_acc.name}:{c.label}"
         secret = v.get_secret(service_name, account_slot)
+
+    if target_acc.provider_type.lower() == "openrouter" and not secret:
+        raise ValueError(
+            f"No readable API key was found for provider account '{target_acc.name}'. "
+            "Run /key add to save a key, or /key test to check the saved credential."
+        )
+    if secret:
+        validate_provider_secret(target_acc.provider_type, secret)
 
     # Dispatch to provider adapter
     adapter = get_provider_adapter(target_acc.provider_type, endpoint=target_acc.endpoint)
@@ -121,7 +136,7 @@ def execute_routed_request(
             model_id=response.model,
             prompt_tokens=response.usage.prompt_tokens,
             completion_tokens=response.usage.completion_tokens,
-            cost_micro_usd=0,  # 0 for free/local/standard until billing lookup
+            cost_micro_usd=response.usage.cost_micro_usd or 0,
             latency_ms=round(latency_ms, 2),
         ),
         engine=engine,

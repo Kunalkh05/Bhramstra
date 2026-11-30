@@ -4,10 +4,12 @@ OpenRouter API provider adapter.
 
 import time
 import json
+from urllib.parse import urlparse
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import List, Optional
 import httpx
 
-from brahmastra.domain.providers.interface import ProviderInterface
+from brahmastra.domain.providers.interface import ProviderInterface, EmbeddingProviderInterface
 from brahmastra.domain.providers.models import (
     GenerationRequest,
     GenerationResponse,
@@ -21,6 +23,8 @@ from brahmastra.domain.providers.models import (
     ToolCall,
     HealthStatus,
     VideoContentPart,
+    EmbeddingRequest,
+    EmbeddingResponse,
 )
 from brahmastra.domain.providers.exceptions import (
     AuthenticationError,
@@ -30,11 +34,18 @@ from brahmastra.domain.providers.exceptions import (
     InvalidRequestError,
     ProviderError,
 )
+from brahmastra.infrastructure.security.log_sanitizer import LogSanitizer
 
 DEFAULT_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1"
+DEFAULT_EMBEDDING_TIMEOUT = 90.0
+# Avoid requesting a provider's full (sometimes 32k+) output allowance by
+# default. OpenRouter preflights the maximum completion against available
+# credits, so this can reject a short prompt even when a smaller reply is affordable.
+DEFAULT_MAX_COMPLETION_TOKENS = 4096
+_ERROR_SANITIZER = LogSanitizer()
 
 
-class OpenRouterAdapter(ProviderInterface):
+class OpenRouterAdapter(ProviderInterface, EmbeddingProviderInterface):
     """
     Adapter integrating with OpenRouter's OpenAI-compatible unified API.
     """
@@ -60,8 +71,22 @@ class OpenRouterAdapter(ProviderInterface):
     def _handle_http_error(self, exc: Exception) -> None:
         """Map HTTP / transport exceptions to normalized domain exceptions."""
         if isinstance(exc, (httpx.ConnectError, httpx.NetworkError)):
+            host = urlparse(self.endpoint).hostname or "OpenRouter"
+            cause = str(exc).lower()
+            if any(marker in cause for marker in (
+                "nodename nor servname", "name or service not known", "temporary failure in name resolution",
+                "getaddrinfo failed", "no address associated",
+            )):
+                detail = f"DNS could not resolve {host}"
+            elif "network is unreachable" in cause or "no route to host" in cause:
+                detail = f"the network has no route to {host}"
+            elif "connection refused" in cause:
+                detail = f"{host} refused the connection"
+            else:
+                detail = f"a network connection to {host} could not be opened"
             raise ProviderUnavailableError(
-                f"Failed to connect to OpenRouter endpoint ({self.endpoint}): Network unreachable.",
+                f"Cannot reach OpenRouter: {detail}. Check internet/DNS, VPN, proxy, or firewall settings, "
+                f"then run 'brahmastra provider test <account>' to verify the route.",
                 provider="openrouter",
             )
         if isinstance(exc, (httpx.TimeoutException, httpx.ReadTimeout)):
@@ -77,6 +102,7 @@ class OpenRouterAdapter(ProviderInterface):
                 detail = body.get("error", {}).get("message") or str(body)
             except Exception:
                 detail = exc.response.text
+            detail = _ERROR_SANITIZER.sanitize(str(detail))
 
             if code in (401, 403):
                 raise AuthenticationError(
@@ -175,8 +201,7 @@ class OpenRouterAdapter(ProviderInterface):
             "temperature": request.temperature,
             "stream": request.stream,
         }
-        if request.max_tokens:
-            payload["max_tokens"] = request.max_tokens
+        payload["max_tokens"] = request.max_tokens or DEFAULT_MAX_COMPLETION_TOKENS
         if request.tools:
             payload["tools"] = [
                 {
@@ -225,10 +250,25 @@ class OpenRouterAdapter(ProviderInterface):
             finish_reason = choice.get("finish_reason")
 
             usage_data = data.get("usage", {})
+            cost_micro_usd = None
+            raw_cost = usage_data.get("cost")
+            if raw_cost is not None:
+                try:
+                    cost_value = Decimal(str(raw_cost))
+                    if cost_value.is_finite() and cost_value >= 0:
+                        cost_micro_usd = int(
+                            (cost_value * Decimal("1000000")).quantize(
+                                Decimal("1"), rounding=ROUND_HALF_UP
+                            )
+                        )
+                except (InvalidOperation, ValueError, TypeError):
+                    # Keep token accounting even if the provider returns malformed cost data.
+                    cost_micro_usd = None
             usage = GenerationUsage(
                 prompt_tokens=usage_data.get("prompt_tokens", 0),
                 completion_tokens=usage_data.get("completion_tokens", 0),
                 total_tokens=usage_data.get("total_tokens", 0),
+                cost_micro_usd=cost_micro_usd,
             )
 
             return GenerationResponse(
@@ -292,6 +332,64 @@ class OpenRouterAdapter(ProviderInterface):
                     )
                 )
             return models
+        except Exception as exc:
+            self._handle_http_error(exc)
+            raise
+
+    def list_embedding_models(self, secret: Optional[str] = None) -> List[ModelInfo]:
+        """Fetch OpenRouter's dedicated embedding catalog (separate from chat models)."""
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                response = client.get(f"{self.endpoint}/embeddings/models", headers=self._get_headers(secret))
+                response.raise_for_status()
+            results = []
+            for item in response.json().get("data", []):
+                model_id = item.get("id")
+                if not model_id:
+                    continue
+                arch = item.get("architecture") or {}
+                modalities = {str(value).lower() for value in arch.get("output_modalities", [])}
+                if modalities and "embeddings" not in modalities:
+                    continue
+                results.append(ModelInfo(
+                    id=model_id,
+                    name=item.get("name") or model_id,
+                    provider="openrouter",
+                    context_window=item.get("context_length") or 4096,
+                    capabilities=[ModelCapability.EMBEDDING],
+                    is_local=False,
+                    description=item.get("description"),
+                ))
+            return results
+        except Exception as exc:
+            self._handle_http_error(exc)
+            raise
+
+    def embed(self, request: EmbeddingRequest, secret: Optional[str] = None) -> EmbeddingResponse:
+        """Call OpenRouter's OpenAI-compatible embeddings endpoint."""
+        payload = {"model": request.model, "input": request.inputs}
+        if request.dimensions is not None:
+            payload["dimensions"] = request.dimensions
+        try:
+            with httpx.Client(timeout=max(self.timeout, DEFAULT_EMBEDDING_TIMEOUT)) as client:
+                response = client.post(
+                    f"{self.endpoint}/embeddings", headers=self._get_headers(secret), json=payload
+                )
+                response.raise_for_status()
+            data = response.json()
+            vectors = [None] * len(request.inputs)
+            for item in data.get("data", []):
+                index = int(item.get("index", 0))
+                if index < 0 or index >= len(vectors):
+                    raise ValueError("OpenRouter returned an embedding with an invalid input index.")
+                vectors[index] = item.get("embedding")
+            if any(vector is None for vector in vectors):
+                raise ValueError("OpenRouter returned an incomplete embedding response.")
+            return EmbeddingResponse(
+                model=data.get("model") or request.model,
+                embeddings=vectors,
+                prompt_tokens=(data.get("usage") or {}).get("prompt_tokens", 0),
+            )
         except Exception as exc:
             self._handle_http_error(exc)
             raise

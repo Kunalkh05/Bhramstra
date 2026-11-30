@@ -29,6 +29,15 @@ from brahmastra.domain.vault.interface import VaultInterface
 from brahmastra.infrastructure.config import get_active_org_name
 
 
+def validate_provider_secret(provider_type: str, secret: str) -> None:
+    """Catch credentials that clearly belong to another provider before saving."""
+    if provider_type.lower() == "openrouter" and not secret.strip().startswith("sk-or-v1-"):
+        raise ValueError(
+            "This does not look like an OpenRouter API key. OpenRouter keys start with "
+            "'sk-or-v1-'. Copy a key from your OpenRouter account, then try again."
+        )
+
+
 def _verify_account_organization_scoping(
     session,
     account: ProviderAccountModel,
@@ -253,6 +262,7 @@ def add_credential(
             raise ValueError(f"Provider account '{data.account_name}' not found.")
 
         _verify_account_organization_scoping(session, account, org_name)
+        validate_provider_secret(account.provider_type, data.secret)
 
         existing = session.scalar(
             select(CredentialModel).where(
@@ -419,6 +429,7 @@ def rotate_credential(
             raise ValueError(f"Provider account '{account_name}' not found.")
 
         _verify_account_organization_scoping(session, account, org_name)
+        validate_provider_secret(account.provider_type, new_secret)
 
         cred = session.scalar(
             select(CredentialModel).where(

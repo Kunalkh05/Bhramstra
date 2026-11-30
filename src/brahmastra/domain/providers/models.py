@@ -16,6 +16,23 @@ class ModelCapability(str, Enum):
     VIDEO = "video"
     PDF = "pdf"
     JSON_OUTPUT = "json_output"
+    EMBEDDING = "embedding"
+
+
+class EmbeddingRequest(BaseModel):
+    """Provider-neutral request for one or more text embeddings."""
+
+    model: str
+    inputs: List[str] = Field(..., min_length=1)
+    dimensions: Optional[int] = Field(None, gt=0)
+
+
+class EmbeddingResponse(BaseModel):
+    """Vectors returned by a provider, in the same order as requested inputs."""
+
+    model: str
+    embeddings: List[List[float]]
+    prompt_tokens: int = 0
 
 
 class TextContentPart(BaseModel):
@@ -123,6 +140,11 @@ class GenerationUsage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    cost_micro_usd: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Provider-reported cost in micro-USD, or None when unavailable.",
+    )
 
 
 class GenerationResponse(BaseModel):
